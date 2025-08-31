@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Minecraft Mario Party</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    #players, #board, #controls { margin-top: 20px; }
+    .player { margin: 5px 0; }
+    .board { display: flex; flex-wrap: wrap; max-width: 1000px; }
+    .field {
+      width: 50px; height: 50px; border: 1px solid #ccc;
+      display: flex; align-items: center; justify-content: center;
+      position: relative; flex-direction: column;
+    }
+    .skin {
+      width: 32px; height: 32px;
+      background-size: cover; background-repeat: no-repeat;
+    }
+    .event-field {
+      background-color: #ffeb3b;
+    }
+    .field-number {
+      position: absolute; bottom: 2px; right: 2px;
+      font-size: 10px; color: #444;
+    }
+
+    /* Overlay für Stream-Benachrichtigungen */
+    #overlayNotification {
+      position: fixed;
+      top: 30px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.8);
+      color: white;
+      padding: 15px 25px;
+      border-radius: 12px;
+      font-size: 20px;
+      display: none;
+      z-index: 9999;
+      pointer-events: none;
+    }
+
+    /* Tooltip für Ereignisse */
+    .tooltip {
+      position: absolute;
+      background: rgba(0,0,0,0.85);
+      color: white;
+      padding: 5px 10px;
+      border-radius: 5px;
+      font-size: 12px;
+      white-space: nowrap;
+      z-index: 9999;
+      display: none;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <h1>Minecraft Mario Party</h1>
+
+  <div>
+    <label>Spielfeldgröße:
+      <input type="number" id="boardSize" value="30" min="1"/>
+    </label>
+    <button onclick="initBoard()">Spielfeld erstellen</button>
+  </div>
+
+  <div id="players">
+    <h2>Spieler hinzufügen</h2>
+    <input type="text" id="playerName" placeholder="Spielername"/>
+    <input type="text" id="mcName" placeholder="Minecraft Name"/>
+    <button onclick="addPlayer()">Hinzufügen</button>
+    <ul id="playerList"></ul>
+  </div>
+
+  <div id="controls">
+    <h2>Spielsteuerung</h2>
+    <select id="selectedPlayer"></select>
+    <button onclick="rollDice()">Würfeln (1–6)</button>
+    <button onclick="skipTurn()">Runde aussetzen</button>
+    <br><br>
+    Position setzen: <input type="number" id="setPosition" min="0"/>
+    <button onclick="moveToPosition()">Position setzen</button>
+  </div>
+
+  <div id="board">
+    <h2>Spielfeld</h2>
+    <div class="board" id="boardFields"></div>
+  </div>
+
+  <!-- Stream-Overlay Nachricht -->
+  <div id="overlayNotification"></div>
+
+  <!-- Tooltip für Ereignisse -->
+  <div class="tooltip" id="tooltip"></div>
+
+  <script>
+    const players = {};
+    let boardSize = 30;
+    const events = {};
+    let playerOrder = [];
+    let currentPlayerIndex = 0;
+
+    function initBoard() {
+      boardSize = parseInt(document.getElementById("boardSize").value);
+      const board = document.getElementById("boardFields");
+      board.innerHTML = "";
+      for (let i = 0; i < boardSize; i++) {
+        const div = document.createElement("div");
+        div.className = "field";
+        div.dataset.index = i;
+        div.onclick = () => setEvent(i);
+        div.onmousemove = (e) => showTooltip(i, e);
+        div.onmouseleave = hideTooltip;
+
+        const number = document.createElement("div");
+        number.className = "field-number";
+        number.textContent = i;
+        div.appendChild(number);
+
+        board.appendChild(div);
+      }
+      updateBoard();
+    }
+
+    function addPlayer() {
+      const name = document.getElementById("playerName").value;
+      const mcName = document.getElementById("mcName").value;
+      if (!name || !mcName) return alert("Name und Minecraft Name eingeben.");
+      if (players[name]) return alert("Spieler existiert bereits.");
+      players[name] = { mcName, position: 0, skip: false };
+      playerOrder.push(name);
+      updatePlayerList();
+      updateBoard();
+    }
+
+    function updatePlayerList() {
+      const list = document.getElementById("playerList");
+      const select = document.getElementById("selectedPlayer");
+      list.innerHTML = "";
+      select.innerHTML = "";
+      for (const name in players) {
+        const li = document.createElement("li");
+        li.textContent = `${name} – Position: ${players[name].position}` + (players[name].skip ? " (Aussetzen)" : "");
+        list.appendChild(li);
+
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        select.appendChild(option);
+      }
+      updateSelectedPlayer();
+    }
+
+    function updateSelectedPlayer() {
+      const select = document.getElementById("selectedPlayer");
+      if (playerOrder.length > 0) {
+        select.value = playerOrder[currentPlayerIndex % playerOrder.length];
+      }
+    }
+
+    function rollDice() {
+      const name = playerOrder[currentPlayerIndex % playerOrder.length];
+      const player = players[name];
+      if (player.skip) {
+        alert(`${name} muss diese Runde aussetzen.`);
+        showOverlayMessage(`${name} setzt diese Runde aus`);
+        player.skip = false;
+        currentPlayerIndex++;
+        updatePlayerList();
+        return;
+      }
+      const roll = Math.floor(Math.random() * 6) + 1;
+      player.position = Math.min(player.position + roll, boardSize - 1);
+      const message = `${name} würfelt eine ${roll} und zieht auf Feld ${player.position}`;
+      alert(message);
+      showOverlayMessage(`${name} würfelt: ${roll}`);
+      checkEvent(name);
+      currentPlayerIndex++;
+      updatePlayerList();
+      updateBoard();
+    }
+
+    function moveToPosition() {
+      const name = document.getElementById("selectedPlayer").value;
+      const position = parseInt(document.getElementById("setPosition").value);
+      if (isNaN(position) || position < 0 || position >= boardSize) return;
+      players[name].position = position;
+      checkEvent(name);
+      updatePlayerList();
+      updateBoard();
+    }
+
+    function skipTurn() {
+      const name = document.getElementById("selectedPlayer").value;
+      players[name].skip = true;
+      updatePlayerList();
+    }
+
+    function setEvent(index) {
+      const text = prompt("Besonderes Ereignis für Feld " + index);
+      if (text) {
+        events[index] = text;
+        updateBoard();
+      }
+    }
+
+    function checkEvent(name) {
+      const pos = players[name].position;
+      if (events[pos]) {
+        const message = `${name}: ${events[pos]}`;
+        alert(message);
+        showOverlayMessage(message, 5000);
+      }
+    }
+
+    function updateBoard() {
+      const fields = document.querySelectorAll(".field");
+      fields.forEach(f => {
+        const index = parseInt(f.dataset.index);
+        f.querySelectorAll(".skin").forEach(el => el.remove());
+        if (events[index]) {
+          f.classList.add("event-field");
+        } else {
+          f.classList.remove("event-field");
+        }
+      });
+      for (const name in players) {
+        const p = players[name];
+        const field = fields[p.position];
+        const img = document.createElement("div");
+        img.className = "skin";
+        img.style.backgroundImage = `url('https://minotar.net/helm/${p.mcName}/32')`;
+        img.title = name;
+        field.appendChild(img);
+      }
+      updateSelectedPlayer();
+    }
+
+    function showOverlayMessage(msg, duration = 3000) {
+      const overlay = document.getElementById("overlayNotification");
+      overlay.textContent = msg;
+      overlay.style.display = "block";
+      setTimeout(() => {
+        overlay.style.display = "none";
+      }, duration);
+    }
+
+    function showTooltip(index, event) {
+      const tooltip = document.getElementById("tooltip");
+      if (events[index]) {
+        tooltip.textContent = events[index];
+        tooltip.style.display = "block";
+        tooltip.style.left = event.pageX + 10 + "px";
+        tooltip.style.top = event.pageY + 10 + "px";
+      } else {
+        tooltip.style.display = "none";
+      }
+    }
+
+    function hideTooltip() {
+      document.getElementById("tooltip").style.display = "none";
+    }
+
+    // Initialer Start
+    initBoard();
+  </script>
+</body>
+</html>
